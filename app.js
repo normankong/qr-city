@@ -1334,9 +1334,18 @@ $('share-link').addEventListener('click', async () => {
     try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
     ta.remove();
   }
-  $('share-label').textContent = ok ? '已複製連結' : '複製失敗';
+  const btn = $('share-link');
+  $('share-icon-link').hidden = ok;
+  $('share-icon-ok').hidden = !ok;
+  btn.title = ok ? '已複製連結' : '複製失敗';
+  btn.setAttribute('aria-label', btn.title);
   clearTimeout(shareTimer);
-  shareTimer = setTimeout(() => { $('share-label').textContent = '複製設定連結'; }, 2000);
+  shareTimer = setTimeout(() => {
+    $('share-icon-link').hidden = false;
+    $('share-icon-ok').hidden = true;
+    btn.title = '複製設定連結';
+    btn.setAttribute('aria-label', '複製設定連結');
+  }, 2000);
 });
 
 // ---------------------------------------------------------------- boot

@@ -368,13 +368,12 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); 
 #stand-angle-row[hidden] { display: none; }
 
 .share-btn {
-  display: inline-flex; align-items: center; gap: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; padding: 0;
   border: 1px solid var(--separator);
   background: var(--surface);
   color: var(--accent);
-  font-weight: 600; font-size: 13px;
-  padding: 7px 12px; border-radius: 10px; cursor: pointer;
-  white-space: nowrap;
+  border-radius: 10px; cursor: pointer;
 }
 .share-btn:hover { background: var(--fill); }
 #rfid-size-row[hidden] { display: none; }

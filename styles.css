@@ -378,3 +378,5 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); 
 }
 .share-btn:hover { background: var(--fill); }
 #rfid-size-row[hidden] { display: none; }
+
+[hidden] { display: none !important; }

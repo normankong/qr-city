@@ -23,6 +23,7 @@ const state = {
   angle: 15,
   rfid: false,
   rfidSize: 25,
+  labelPad: 12,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -149,8 +150,12 @@ const fontReady = fetch('fonts/helvetiker_bold.typeface.json')
   .then((json) => { boldFont = new Font(json); })
   .catch(() => { boldFont = null; });
 
+const LABEL_TOP_GAP = 4.5; // breathing room between the QR quiet zone and the top of the text
+function labelTextHeight() {
+  return Math.round(9 * Math.max(0.8, Math.min(1.3, state.size / 100)) * 10) / 10;
+}
 function labelStripHeight() {
-  return Math.round(17 * Math.max(0.8, Math.min(1.3, state.size / 100)) * 10) / 10;
+  return Math.round((LABEL_TOP_GAP + labelTextHeight() + state.labelPad) * 10) / 10;
 }
 function frameWidth() { return 2.5; }
 
@@ -191,7 +196,7 @@ function labelParts(text, w, yMin, strip, z0, out) {
   const hint = $('label-hint');
   if (fontSupports(text)) {
     hint.hidden = true;
-    let size = Math.min(availH * 1.35, w * 0.11);
+    let size = Math.min(labelTextHeight() * 1.35, w * 0.11);
     const mk = (sz) => {
       const g = new TextGeometry(text, { font: boldFont, size: sz, depth: relief, curveSegments: 6, bevelEnabled: false });
       g.computeBoundingBox();
@@ -199,11 +204,10 @@ function labelParts(text, w, yMin, strip, z0, out) {
     };
     let g = mk(size);
     let bb = g.boundingBox;
-    const k = Math.min(1, availW / Math.max(bb.max.x - bb.min.x, 0.01), availH / Math.max(bb.max.y - bb.min.y, 0.01));
+    const k = Math.min(1, availW / Math.max(bb.max.x - bb.min.x, 0.01), labelTextHeight() / Math.max(bb.max.y - bb.min.y, 0.01));
     if (k < 1) { size *= k; g.dispose(); g = mk(size); bb = g.boundingBox; }
     const cx = (bb.min.x + bb.max.x) / 2;
-    const cyy = (bb.min.y + bb.max.y) / 2;
-    g.translate(-cx, cy - cyy, z0);
+    g.translate(-cx, (yMin + state.labelPad) - bb.min.y, z0);
     out.push(cleanGeom(g));
     return;
   }
@@ -211,7 +215,7 @@ function labelParts(text, w, yMin, strip, z0, out) {
   hint.hidden = false;
   const px = 4;
   const cw = Math.max(8, Math.round(availW * px));
-  const ch = Math.max(8, Math.round(availH * px));
+  const ch = Math.max(8, Math.round(labelTextHeight() * px));
   const cv = document.createElement('canvas');
   cv.width = cw; cv.height = ch;
   const ctx = cv.getContext('2d', { willReadFrequently: true });
@@ -227,6 +231,12 @@ function labelParts(text, w, yMin, strip, z0, out) {
   ctx.fillText(text, cw / 2, ch / 2);
   const data = ctx.getImageData(0, 0, cw, ch).data;
   const cell = 1 / px;
+  let inkBottom = -1;
+  for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+    if (data[(y * cw + x) * 4] > 110) { inkBottom = y; break; }
+  }
+  const inkBottomY = cy + availH / 2 - (inkBottom + 1) * cell;
+  const dy = inkBottom >= 0 ? (yMin + state.labelPad) - inkBottomY : 0;
   for (let y = 0; y < ch; y++) {
     let x = 0;
     while (x < cw) {
@@ -235,7 +245,7 @@ function labelParts(text, w, yMin, strip, z0, out) {
         while (x2 + 1 < cw && data[(y * cw + x2 + 1) * 4] > 110) x2++;
         const runW = (x2 - x + 1) * cell;
         const bx = -availW / 2 + (x + (x2 - x + 1) / 2) * cell;
-        const by = cy + availH / 2 - (y + 0.5) * cell;
+        const by = cy + availH / 2 - (y + 0.5) * cell + dy;
         out.push(box(runW, cell, relief, bx, by, z0));
         x = x2 + 1;
       } else x++;
@@ -246,10 +256,10 @@ function labelParts(text, w, yMin, strip, z0, out) {
 // Stand: side profile (depth Y, height Z) with angled slot cut from the top, extruded along width X.
 function standDims() {
   const width = state.size + 12;
-  const H = 15;
+  const H = 10;
   const depth = state.angle === 45 ? 52 : state.angle === 30 ? 47 : 42;
   const slotW = state.base + 0.35;
-  const slotDepthV = 9.5; // vertical depth from top face -> 5.5 mm floor
+  const slotDepthV = 5.5; // vertical depth from top face -> 4.5 mm floor
   return { width, H, depth, slotW, slotDepthV };
 }
 function buildStandGeometry() {
@@ -430,7 +440,8 @@ function buildModel() {
   const baseZ = state.base;
 
   const label = state.label.trim();
-  const labelStrip = label ? labelStripHeight() : 0;
+  // No bottom text but stand on: add a 7.5 mm insertion margin so the QR + quiet zone stay above the slot.
+  const labelStrip = label ? labelStripHeight() : (state.stand ? 7.5 : 0);
   const yMin = -half - labelStrip;
   const yMax = half;
   const depth = yMax - yMin;
@@ -908,11 +919,14 @@ bindSlider('size', 'size', (v) => v + ' mm');
 bindSlider('tower', 'tower', (v) => v + ' mm');
 bindSlider('base', 'base', (v) => (Math.round(v * 10) / 10) + ' mm');
 bindSlider('quiet', 'quiet', (v) => v + ' 格');
+bindSlider('labelPad', 'labelPad', (v) => v + ' mm');
+function updateLabelPadRow() { $('label-pad-row').hidden = !state.label.trim(); }
+updateLabelPadRow();
 
 $('view-side').addEventListener('click', () => { userMoved = false; controls.enabled = true; frameView('side', true); updateStandPreview(); });
 $('view-top').addEventListener('click', () => { userMoved = false; frameView('top', true); updateStandPreview(); });
 
-$('label-input').addEventListener('input', (e) => { state.label = e.target.value.slice(0, 28); rebuildSoon(); });
+$('label-input').addEventListener('input', (e) => { state.label = e.target.value.slice(0, 28); updateLabelPadRow(); rebuildSoon(); });
 $('frame').addEventListener('click', () => {
   state.frame = !state.frame;
   $('frame').setAttribute('aria-checked', String(state.frame));
@@ -923,6 +937,7 @@ $('stand').addEventListener('click', () => {
   $('stand').setAttribute('aria-checked', String(state.stand));
   $('stand-angle-row').hidden = !state.stand;
   userMoved = false;
+  if (!state.label.trim()) { buildModel(); return; }
   updateStandPreview();
   if (viewMode === 'side') frameView('side', false);
   if (viewMode === 'side') applyZoomSide();
@@ -1001,6 +1016,7 @@ function shareParams() {
   p.set('windows', state.windows ? '1' : '0');
   p.set('ec', state.ec);
   p.set('label', state.label);
+  p.set('labelPad', String(state.labelPad));
   p.set('frame', state.frame ? '1' : '0');
   p.set('stand', state.stand ? '1' : '0');
   p.set('angle', String(state.angle));
@@ -1052,6 +1068,7 @@ function applyShareParams() {
   const windows = boolParam(p, 'windows'); if (windows != null) state.windows = windows;
   if (['L', 'M', 'Q'].includes(p.get('ec'))) state.ec = p.get('ec');
   if (p.has('label')) state.label = p.get('label').slice(0, 28);
+  const labelPad = numParam(p, 'labelPad', 6, 24, 1); if (labelPad != null) state.labelPad = labelPad;
   const frame = boolParam(p, 'frame'); if (frame != null) state.frame = frame;
   const stand = boolParam(p, 'stand'); if (stand != null) state.stand = stand;
   const angle = parseInt(p.get('angle'), 10); if ([15, 30, 45].includes(angle)) state.angle = angle;
@@ -1080,6 +1097,8 @@ function syncControlsFromState() {
   $('windows').setAttribute('aria-checked', String(state.windows));
   for (const k of ['size', 'tower', 'base', 'quiet']) { $(k).value = String(state[k]); $(k).dispatchEvent(new Event('input')); }
   $('label-input').value = state.label;
+  $('labelPad').value = String(state.labelPad); $('labelPad').dispatchEvent(new Event('input'));
+  updateLabelPadRow();
   $('frame').setAttribute('aria-checked', String(state.frame));
   $('stand').setAttribute('aria-checked', String(state.stand));
   $('stand-angle-row').hidden = !state.stand;

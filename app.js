@@ -168,7 +168,6 @@ function buildModel() {
   const baseGeom = box(state.size, state.size, state.base, 0, 0, 0);
   const darkGeoms = [];
   const landmarkGeoms = [];
-  const landmarkH = Math.round(state.tower / 0.2) * 0.2;
   let darkCount = 0;
 
   for (let r = 0; r < n; r++) {
@@ -178,7 +177,9 @@ function buildModel() {
       const y = half - (state.quiet + r + 0.5) * module;
       darkCount++;
       if (inFinder(r, c, n)) {
-        landmarkParts(module, landmarkH, x, y, baseZ - 0.01, landmarkGeoms);
+        // Finder modules follow the same height style as the rest of the city so the
+        // corner blocks blend into the skyline instead of towering over it.
+        landmarkParts(module, heightFor(r, c, n, state.tower, module), x, y, baseZ - 0.01, landmarkGeoms);
       } else {
         const h = heightFor(r, c, n, state.tower, module);
         buildingParts(module, h, x, y, baseZ - 0.01, state.windows, darkGeoms);

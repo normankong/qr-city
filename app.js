@@ -353,8 +353,6 @@ function updateStandPreview() {
     plaqueRoot.position.y += Math.cos(a) * (state.base / 2) ;
     plaqueRoot.position.z -= Math.sin(a) * (state.base / 2);
   }
-  const ds = $('download-stand');
-  if (ds) ds.hidden = !state.stand;
   requestRender();
 }
 
@@ -1002,26 +1000,17 @@ $('download-3mf').addEventListener('click', () => {
   }
 });
 
-$('download-stand').addEventListener('click', () => {
-  downloadGeom(buildStandGeometry(), 'qr-city-stand-' + Math.round(state.size) + 'mm-' + state.angle + 'deg.stl');
-});
-
 $('download').addEventListener('click', () => {
   if (!current) return;
-  const exporter = new STLExporter();
-  const mesh = new THREE.Mesh(current.exportGeom);
-  mesh.updateMatrixWorld(true);
-  const data = exporter.parse(mesh, { binary: true });
-  const blob = new Blob([data], { type: 'model/stl' });
-  const a = document.createElement('a');
-  const name = 'qr-city-' + Math.round(state.size) + 'mm.stl';
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  $('status').textContent = '已下載 ' + name;
+  const plaqueName = 'qr-city-' + Math.round(state.size) + 'mm.stl';
+  downloadGeom(current.exportGeom, plaqueName);
+  if (state.stand) {
+    const standName = 'qr-city-stand-' + Math.round(state.size) + 'mm-' + state.angle + 'deg.stl';
+    setTimeout(() => {
+      downloadGeom(buildStandGeometry(), standName);
+      $('status').textContent = '已下載 ' + plaqueName + ' 及 ' + standName;
+    }, 280);
+  }
 });
 
 // Debug/verification hook (read-only state).

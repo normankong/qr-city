@@ -24,6 +24,9 @@ const state = {
   rfid: false,
   rfidSize: 25,
   labelPad: 12,
+  standPad: 12,
+  standDepth: 44,
+  standHeight: 10,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -154,8 +157,15 @@ const LABEL_TOP_GAP = 4.5; // breathing room between the QR quiet zone and the t
 function labelTextHeight() {
   return Math.round(9 * Math.max(0.8, Math.min(1.3, state.size / 100)) * 10) / 10;
 }
+// Bottom spacing actually used: never less than the slider, and with the stand on never less than
+// the insertion length plus the frame bar, so the text always sits above the stand and the frame.
+function effectiveLabelPad() {
+  if (!state.stand) return state.labelPad;
+  const need = insertionLength() + (state.frame ? frameWidth() : 0) + 2;
+  return Math.max(state.labelPad, Math.ceil(need));
+}
 function labelStripHeight() {
-  return Math.round((LABEL_TOP_GAP + labelTextHeight() + state.labelPad) * 10) / 10;
+  return Math.round((LABEL_TOP_GAP + labelTextHeight() + effectiveLabelPad()) * 10) / 10;
 }
 function frameWidth() { return 2.5; }
 
@@ -214,7 +224,7 @@ function labelParts(text, w, yMin, strip, z0, out) {
     const k = Math.min(1, availW / Math.max(bb.max.x - bb.min.x, 0.01), labelTextHeight() / Math.max(bb.max.y - bb.min.y, 0.01));
     if (k < 1) { size *= k; g.dispose(); g = mk(size); bb = g.boundingBox; }
     const cx = (bb.min.x + bb.max.x) / 2;
-    g.translate(-cx, (yMin + state.labelPad) - bb.min.y, z0);
+    g.translate(-cx, (yMin + effectiveLabelPad()) - bb.min.y, z0);
     out.push(cleanGeom(g));
     return;
   }
@@ -243,7 +253,7 @@ function labelParts(text, w, yMin, strip, z0, out) {
     if (data[(y * cw + x) * 4] > 110) { inkBottom = y; break; }
   }
   const inkBottomY = cy + availH / 2 - (inkBottom + 1) * cell;
-  const dy = inkBottom >= 0 ? (yMin + state.labelPad) - inkBottomY : 0;
+  const dy = inkBottom >= 0 ? (yMin + effectiveLabelPad()) - inkBottomY : 0;
   for (let y = 0; y < ch; y++) {
     let x = 0;
     while (x < cw) {
@@ -262,11 +272,12 @@ function labelParts(text, w, yMin, strip, z0, out) {
 
 // Stand: side profile (depth Y, height Z) with angled slot cut from the top, extruded along width X.
 function standDims() {
-  const width = state.size + 12;
-  const H = 10;
-  const depth = state.angle === 45 ? 52 : state.angle === 30 ? 47 : 42;
+  const width = state.size + state.standPad;
+  const H = state.standHeight;
+  const depth = state.standDepth;
   const slotW = state.base + 0.35;
-  const slotDepthV = 5.5; // vertical depth from top face -> 4.5 mm floor
+  // Always leave at least 4 mm of solid floor under the slot.
+  const slotDepthV = Math.min(H - 4.0, Math.max(4.5, H * 0.55));
   return { width, H, depth, slotW, slotDepthV };
 }
 function buildStandGeometry() {
@@ -327,7 +338,7 @@ function updateStandPreview() {
   if (showStand) {
     standMesh = new THREE.Mesh(buildStandGeometry(), mats.stand);
     standMesh.castShadow = true;
-    standMesh.receiveShadow = true;
+    standMesh.receiveShadow = false; // avoid upside-down QR/text shadows projected onto the stand back
     scene.add(standMesh);
     const a = (state.angle * Math.PI) / 180;
     plaqueRoot.rotation.x = Math.PI / 2 - a;
@@ -448,7 +459,7 @@ function buildModel() {
 
   const label = state.label.trim();
   // No bottom text but stand on: add a 7.5 mm insertion margin so the QR + quiet zone stay above the slot.
-  const labelStrip = label ? labelStripHeight() : (state.stand ? 7.5 : 0);
+  const labelStrip = label ? labelStripHeight() : (state.stand ? Math.max(7.5, Math.ceil(insertionLength() + 2)) : 0);
   const yMin = -half - labelStrip;
   const yMax = half;
   const depth = yMax - yMin;
@@ -928,6 +939,9 @@ bindSlider('tower', 'tower', (v) => v + ' mm');
 bindSlider('base', 'base', (v) => (Math.round(v * 10) / 10) + ' mm');
 bindSlider('quiet', 'quiet', (v) => v + ' 格');
 bindSlider('labelPad', 'labelPad', (v) => v + ' mm');
+bindSlider('standPad', 'standPad', (v) => v + ' mm');
+bindSlider('standDepth', 'standDepth', (v) => v + ' mm');
+bindSlider('standHeight', 'standHeight', (v) => v + ' mm');
 function updateLabelPadRow() { $('label-pad-row').hidden = !state.label.trim(); }
 updateLabelPadRow();
 
@@ -944,6 +958,7 @@ $('stand').addEventListener('click', () => {
   state.stand = !state.stand;
   $('stand').setAttribute('aria-checked', String(state.stand));
   $('stand-angle-row').hidden = !state.stand;
+  $('stand-size-rows').hidden = !state.stand;
   userMoved = false;
   if (!state.label.trim() || state.frame) { buildModel(); return; }
   updateStandPreview();
@@ -1134,6 +1149,24 @@ function build3mf() {
     comps.push('<component objectid="' + id + '"/>');
   });
   const assemblyId = parts.length + 2;
+  let standXml = '';
+  let standItem = '';
+  if (state.stand) {
+    const sg = buildStandGeometry();
+    sg.computeBoundingBox();
+    const sb = sg.boundingBox;
+    // Lay the stand flat beside the plaque (below its bottom edge) with a 12 mm gap.
+    let plaqueMinY = Infinity;
+    for (const p of parts) { p.geom.computeBoundingBox(); plaqueMinY = Math.min(plaqueMinY, p.geom.boundingBox.min.y); }
+    const dy = (plaqueMinY - 12) - sb.max.y;
+    const dz = -sb.min.z;
+    const m = meshXml(sg);
+    const sid = assemblyId + 1;
+    standXml = '<object id="' + sid + '" name="Desk Stand" type="model" pid="1" pindex="3"><mesh><vertices>' + m.vertices + '</vertices><triangles>' + m.triangles + '</triangles></mesh></object>';
+    standItem = '<item objectid="' + sid + '" transform="1 0 0 0 1 0 0 0 1 0 ' + fmtNum(dy) + ' ' + fmtNum(dz) + '"/>';
+    stats.push({ name: 'Desk Stand', vertices: m.vcount, triangles: m.tcount });
+    sg.dispose();
+  }
   const model = '<?xml version="1.0" encoding="UTF-8"?>\n'
     + '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
     + '<metadata name="Application">QR City</metadata>'
@@ -1143,11 +1176,13 @@ function build3mf() {
     + '<base name="White Base" displaycolor="#F4F5F7FF"/>'
     + '<base name="Black QR" displaycolor="#161B26FF"/>'
     + '<base name="Frame &amp; Text" displaycolor="#161B26FF"/>'
+    + '<base name="Desk Stand" displaycolor="#F4F5F7FF"/>'
     + '</basematerials>'
     + objects.join('')
     + '<object id="' + assemblyId + '" name="QR City" type="model"><components>' + comps.join('') + '</components></object>'
+    + standXml
     + '</resources>'
-    + '<build><item objectid="' + assemblyId + '"/></build>'
+    + '<build><item objectid="' + assemblyId + '"/>' + standItem + '</build>'
     + '</model>';
   const contentTypes = '<?xml version="1.0" encoding="UTF-8"?>\n'
     + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -1194,6 +1229,9 @@ function shareParams() {
   p.set('frame', state.frame ? '1' : '0');
   p.set('stand', state.stand ? '1' : '0');
   p.set('angle', String(state.angle));
+  p.set('standPad', String(state.standPad));
+  p.set('standDepth', String(state.standDepth));
+  p.set('standHeight', String(state.standHeight));
   p.set('rfid', state.rfid ? '1' : '0');
   p.set('rfidSize', String(state.rfidSize));
   p.set('theme', root.dataset.appearance || 'system');
@@ -1243,6 +1281,9 @@ function applyShareParams() {
   const labelPad = numParam(p, 'labelPad', 6, 24, 1); if (labelPad != null) state.labelPad = labelPad;
   const frame = boolParam(p, 'frame'); if (frame != null) state.frame = frame;
   const stand = boolParam(p, 'stand'); if (stand != null) state.stand = stand;
+  const standPad = numParam(p, 'standPad', 0, 24, 2); if (standPad != null) state.standPad = standPad;
+  const standDepth = numParam(p, 'standDepth', 30, 60, 2); if (standDepth != null) state.standDepth = standDepth;
+  const standHeight = numParam(p, 'standHeight', 8, 20, 1); if (standHeight != null) state.standHeight = standHeight;
   const angle = parseInt(p.get('angle'), 10); if ([15, 30, 45].includes(angle)) state.angle = angle;
   const rfid = boolParam(p, 'rfid'); if (rfid != null) state.rfid = rfid;
   const rs = parseInt(p.get('rfidSize'), 10); if ([25, 30].includes(rs)) state.rfidSize = rs;
@@ -1276,6 +1317,8 @@ function syncControlsFromState() {
   $('stand').setAttribute('aria-checked', String(state.stand));
   $('stand-angle-row').hidden = !state.stand;
   setRadio('stand-angle', 'angle', state.angle);
+  $('stand-size-rows').hidden = !state.stand;
+  for (const k of ['standPad', 'standDepth', 'standHeight']) { $(k).value = String(state[k]); $(k).dispatchEvent(new Event('input')); }
   $('rfid').setAttribute('aria-checked', String(state.rfid));
   $('rfid-size-row').hidden = !state.rfid;
   setRadio('rfid-size', 'rfid', state.rfidSize);

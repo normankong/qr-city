@@ -498,7 +498,8 @@ function buildModel() {
 
   if (current) { current.group.removeFromParent(); disposeGroup(current.group); }
   plaqueRoot.add(group);
-  current = { group, exportGeom, stats, matrix, module, n, yMin, yMax, depth, yMid, labelStrip };
+  const frameGeom = extraDark.length ? mergeGeometries(extraDark, false) : null;
+  current = { group, exportGeom, stats, matrix, module, n, yMin, yMax, depth, yMid, labelStrip, baseGeom, cityGeom: darkMerged, frameGeom };
   updateStandPreview();
 
   $('stat-modules').textContent = n + ' × ' + n;
@@ -967,6 +968,18 @@ function downloadGeom(geom, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   $('status').textContent = '已下載 ' + name;
 }
+$('download-3mf').addEventListener('click', () => {
+  if (!current) return;
+  try {
+    const { blob } = build3mf();
+    const name = 'qr-city-' + Math.round(state.size) + 'mm-multicolor.3mf';
+    saveBlob(blob, name);
+    $('status').textContent = '已下載 ' + name;
+  } catch (e) {
+    $('status').textContent = '3MF 匯出失敗：' + (e && e.message ? e.message : e);
+  }
+});
+
 $('download-stand').addEventListener('click', () => {
   downloadGeom(buildStandGeometry(), 'qr-city-stand-' + Math.round(state.size) + 'mm-' + state.angle + 'deg.stl');
 });
@@ -999,6 +1012,160 @@ window.__qrcity = {
   get animating() { return !!anim; },
 };
 
+
+
+// ---------------------------------------------------------------- 3MF (multi-colour) export, client-side ZIP (STORE)
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function zipStore(files) {
+  const enc = new TextEncoder();
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  const now = new Date();
+  const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  for (const f of files) {
+    const name = enc.encode(f.name);
+    const data = typeof f.data === 'string' ? enc.encode(f.data) : f.data;
+    const crc = crc32(data);
+    const lh = new Uint8Array(30 + name.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true); // UTF-8 names
+    lv.setUint16(8, 0, true); // stored
+    lv.setUint16(10, dosTime, true);
+    lv.setUint16(12, dosDate, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, name.length, true);
+    lv.setUint16(28, 0, true);
+    lh.set(name, 30);
+    chunks.push(lh, data);
+    const ch = new Uint8Array(46 + name.length);
+    const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, dosTime, true);
+    cv.setUint16(14, dosDate, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, name.length, true);
+    cv.setUint32(42, offset, true);
+    ch.set(name, 46);
+    central.push(ch);
+    offset += lh.length + data.length;
+  }
+  const cdSize = central.reduce((s, c) => s + c.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+  return new Blob([...chunks, ...central, eocd], { type: 'model/3mf' });
+}
+function xmlEsc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
+function fmtNum(v) { const r = Math.round(v * 10000) / 10000; return Object.is(r, -0) ? '0' : String(r); }
+// Non-indexed geometry -> welded vertices + triangles.
+function meshXml(geom) {
+  const pos = geom.getAttribute('position');
+  const map = new Map();
+  const verts = [];
+  const tris = [];
+  const idx = (i) => {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const key = fmtNum(x) + ',' + fmtNum(y) + ',' + fmtNum(z);
+    let id = map.get(key);
+    if (id === undefined) { id = verts.length; map.set(key, id); verts.push(key); }
+    return id;
+  };
+  for (let i = 0; i + 2 < pos.count; i += 3) {
+    const a = idx(i), b = idx(i + 1), c = idx(i + 2);
+    if (a === b || b === c || a === c) continue;
+    tris.push('<triangle v1="' + a + '" v2="' + b + '" v3="' + c + '"/>');
+  }
+  return {
+    vertices: verts.map((k) => { const [x, y, z] = k.split(','); return '<vertex x="' + x + '" y="' + y + '" z="' + z + '"/>'; }).join(''),
+    triangles: tris.join(''),
+    vcount: verts.length,
+    tcount: tris.length,
+  };
+}
+function build3mf() {
+  const parts = [];
+  parts.push({ name: 'Base Plate', geom: current.baseGeom, pindex: 0 });
+  parts.push({ name: 'QR City', geom: current.cityGeom, pindex: 1 });
+  if (current.frameGeom) parts.push({ name: 'Frame & Label', geom: current.frameGeom, pindex: 2 });
+  const objects = [];
+  const comps = [];
+  const stats = [];
+  parts.forEach((p, i) => {
+    const id = i + 2;
+    const m = meshXml(p.geom);
+    stats.push({ name: p.name, vertices: m.vcount, triangles: m.tcount });
+    objects.push('<object id="' + id + '" name="' + xmlEsc(p.name) + '" type="model" pid="1" pindex="' + p.pindex + '"><mesh><vertices>' + m.vertices + '</vertices><triangles>' + m.triangles + '</triangles></mesh></object>');
+    comps.push('<component objectid="' + id + '"/>');
+  });
+  const assemblyId = parts.length + 2;
+  const model = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    + '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+    + '<metadata name="Application">QR City</metadata>'
+    + '<metadata name="Title">QR City ' + Math.round(state.size) + ' mm</metadata>'
+    + '<resources>'
+    + '<basematerials id="1">'
+    + '<base name="White Base" displaycolor="#F4F5F7FF"/>'
+    + '<base name="Black QR" displaycolor="#161B26FF"/>'
+    + '<base name="Frame &amp; Text" displaycolor="#161B26FF"/>'
+    + '</basematerials>'
+    + objects.join('')
+    + '<object id="' + assemblyId + '" name="QR City" type="model"><components>' + comps.join('') + '</components></object>'
+    + '</resources>'
+    + '<build><item objectid="' + assemblyId + '"/></build>'
+    + '</model>';
+  const contentTypes = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    + '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+    + '</Types>';
+  const rels = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    + '<Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+    + '</Relationships>';
+  return { blob: zipStore([
+    { name: '[Content_Types].xml', data: contentTypes },
+    { name: '_rels/.rels', data: rels },
+    { name: '3D/3dmodel.model', data: model },
+  ]), stats };
+}
+function saveBlob(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
 
 // ---------------------------------------------------------------- share settings link (never includes the Wi-Fi password)
 function shareParams() {

@@ -380,3 +380,6 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); 
 #rfid-size-row[hidden] { display: none; }
 
 [hidden] { display: none !important; }
+
+.dl-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.dl-row button { min-width: 0; padding-left: 8px; padding-right: 8px; white-space: nowrap; font-size: 14px; }

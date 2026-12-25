@@ -314,7 +314,8 @@ function initScene() {
   controls.maxDistance = 1200;
   controls.maxPolarAngle = Math.PI * 0.495;
   controls.addEventListener('start', () => { userMoved = true; anim = null; });
-  controls.addEventListener('change', requestRender);
+  controls.addEventListener('change', () => { requestRender(); syncZoomFromCamera(); });
+  controls.enableZoom = true;
 
   new ResizeObserver(resize).observe(stage);
   sceneReady = true;
@@ -349,7 +350,9 @@ function resize() {
   if (aspect >= 1) { cameraO.top = span / 2; cameraO.bottom = -span / 2; cameraO.left = (-span * aspect) / 2; cameraO.right = (span * aspect) / 2; }
   else { cameraO.left = -span / 2; cameraO.right = span / 2; cameraO.top = span / 2 / aspect; cameraO.bottom = -span / 2 / aspect; }
   cameraO.updateProjectionMatrix();
-  if (!userMoved) frameView(viewMode, false);
+  if (!userMoved && viewMode === 'side') frameView('side', false);
+  if (viewMode === 'side' && !userMoved) applyZoomSide();
+  updateOrthoZoom();
   requestRender();
 }
 
@@ -361,6 +364,48 @@ function sidePose() {
 }
 function topPose() {
   return new THREE.Vector3(0, 0, state.size * 3);
+}
+
+// ---------------------------------------------------------------- zoom (50%..200%)
+let zoomPct = 100;
+function sideBaseDistance() {
+  const target = new THREE.Vector3(0, 0, state.base + state.tower * 0.35);
+  return sidePose().distanceTo(target);
+}
+function updateZoomUI() {
+  const el = $('zoom');
+  el.value = String(Math.round(zoomPct));
+  $('zoom-out-label').textContent = Math.round(zoomPct) + '%';
+  setPct(el);
+  $('zoom-out').disabled = zoomPct <= 50;
+  $('zoom-in').disabled = zoomPct >= 200;
+}
+function applyZoomSide() {
+  const base = sideBaseDistance();
+  const dir = cameraP.position.clone().sub(controls.target);
+  if (dir.lengthSq() < 1e-6) dir.set(0, -1, 0.5);
+  dir.setLength(base * 100 / zoomPct);
+  cameraP.position.copy(controls.target).add(dir);
+  controls.update();
+  requestRender();
+}
+function updateOrthoZoom() {
+  cameraO.zoom = zoomPct / 100;
+  cameraO.updateProjectionMatrix();
+  requestRender();
+}
+function setZoom(pct) {
+  zoomPct = Math.max(50, Math.min(200, pct));
+  if (viewMode === 'top') updateOrthoZoom();
+  else applyZoomSide();
+  updateZoomUI();
+}
+function syncZoomFromCamera() {
+  if (viewMode !== 'side' || anim) return;
+  const d = cameraP.position.distanceTo(controls.target);
+  if (d <= 0) return;
+  const pct = Math.max(50, Math.min(200, (sideBaseDistance() / d) * 100));
+  if (Math.abs(pct - zoomPct) > 0.5) { zoomPct = pct; updateZoomUI(); }
 }
 
 function frameView(mode, animate) {
@@ -390,6 +435,11 @@ function frameView(mode, animate) {
   $('view-top').setAttribute('aria-pressed', String(mode === 'top'));
   $('scan-hint').hidden = mode !== 'top';
   setFlat(mode === 'top' && !animate);
+  if (!animate) {
+    if (mode === 'side') applyZoomSide();
+    else updateOrthoZoom();
+  }
+  updateZoomUI();
   requestRender();
 }
 
@@ -419,6 +469,8 @@ function tick(now) {
       const mode = anim.mode;
       anim = null;
       setFlat(mode === 'top');
+      if (mode === 'side') applyZoomSide();
+      else updateOrthoZoom();
       cameraP.up.copy(mode === 'top' ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1));
       controls.enabled = mode !== 'top';
     }
@@ -438,6 +490,17 @@ function tick(now) {
     }
   }
 }
+
+canvas.addEventListener('wheel', (e) => {
+  if (viewMode !== 'top' || anim) return;
+  e.preventDefault();
+  setZoom(zoomPct * (e.deltaY > 0 ? 0.92 : 1.08));
+}, { passive: false });
+
+$('zoom').addEventListener('input', (e) => setZoom(parseFloat(e.target.value)));
+$('zoom-out').addEventListener('click', () => setZoom(Math.round(zoomPct / 5) * 5 - 10));
+$('zoom-in').addEventListener('click', () => setZoom(Math.round(zoomPct / 5) * 5 + 10));
+setPct($('zoom'));
 
 // ---------------------------------------------------------------- UI wiring
 function setPct(el) {
@@ -545,6 +608,7 @@ window.__qrcity = {
   get matrix() { return current ? current.matrix : null; },
   get stats() { return current ? current.stats : null; },
   get view() { return viewMode; },
+  get zoom() { return zoomPct; },
   get animating() { return !!anim; },
 };
 

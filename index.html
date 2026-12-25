@@ -182,9 +182,18 @@
     <section class="panel preview" aria-label="3D 預覽">
       <div class="stage" id="stage">
         <canvas id="canvas"></canvas>
+        <div class="preview-toolbar">
+        <div class="zoom-ctl" role="group" aria-label="縮放">
+          <span class="zoom-label">縮放</span>
+          <button type="button" class="zoom-btn" id="zoom-out" aria-label="縮小">−</button>
+          <input type="range" id="zoom" min="50" max="200" step="5" value="100" aria-label="縮放百分比">
+          <button type="button" class="zoom-btn" id="zoom-in" aria-label="放大">+</button>
+          <output class="zoom-value num" id="zoom-out-label" for="zoom">100%</output>
+        </div>
         <div class="view-switch" role="group" aria-label="視角">
           <button type="button" id="view-side" aria-pressed="true">側面城市</button>
           <button type="button" id="view-top" aria-pressed="false">俯視 QR</button>
+        </div>
         </div>
         <p class="scan-hint" id="scan-hint" hidden>可用手機相機試掃俯視圖</p>
         <div class="stage-error" id="stage-error" hidden></div>

@@ -264,8 +264,31 @@ input[type="range"]::-moz-range-thumb {
   overflow: hidden;
 }
 #canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.preview-toolbar {
+  position: absolute; top: 12px; right: 12px; left: 12px;
+  display: flex; justify-content: flex-end; align-items: stretch; gap: 8px;
+  pointer-events: none;
+}
+.preview-toolbar > * { pointer-events: auto; }
+.zoom-ctl {
+  display: flex; align-items: center; gap: 6px;
+  padding: 3px 10px;
+  background: var(--surface);
+  border: 1px solid var(--separator);
+  border-radius: 10px;
+}
+.zoom-label { font-size: 13px; font-weight: 600; color: var(--text-2); margin-right: 2px; }
+.zoom-btn {
+  border: 0; background: var(--fill); color: var(--text);
+  width: 26px; height: 26px; border-radius: 7px; cursor: pointer;
+  font-size: 16px; font-weight: 700; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.zoom-btn:hover { color: var(--accent); }
+.zoom-ctl input[type="range"] { width: 110px; }
+.zoom-value { min-width: 44px; text-align: right; font-weight: 700; font-size: 13px; color: var(--text); }
 .view-switch {
-  position: absolute; top: 12px; right: 12px;
+  display: flex;
   display: flex; gap: 2px; padding: 3px;
   background: var(--surface);
   border: 1px solid var(--separator);
@@ -317,3 +340,8 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); 
 }
 .info-callout svg { flex: 0 0 auto; margin-top: 2px; color: var(--accent); }
 #wifi-enc button { white-space: nowrap; }
+
+@media (max-width: 1100px) {
+  .zoom-ctl input[type="range"] { width: 80px; }
+  .zoom-label { display: none; }
+}

@@ -345,3 +345,36 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); 
   .zoom-ctl input[type="range"] { width: 80px; }
   .zoom-label { display: none; }
 }
+
+.hint { margin: 6px 0 0; font-size: 12px; color: var(--text-2); }
+.hint[hidden] { display: none; }
+.secondary {
+  width: 100%;
+  border: 1.5px solid var(--text);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  font-weight: 700;
+  font-size: 15px;
+  padding: 10px 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.secondary[hidden] { display: none; }
+.secondary:hover { background: var(--fill); }
+#stand-angle-row[hidden] { display: none; }
+
+.share-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--separator);
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600; font-size: 13px;
+  padding: 7px 12px; border-radius: 10px; cursor: pointer;
+  white-space: nowrap;
+}
+.share-btn:hover { background: var(--fill); }
+#rfid-size-row[hidden] { display: none; }

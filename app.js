@@ -1,5 +1,5 @@
 import * as THREE from './vendor/qr-city-vendor.js';
-import { OrbitControls, STLExporter, mergeGeometries, qrcode } from './vendor/qr-city-vendor.js';
+import { OrbitControls, STLExporter, mergeGeometries, qrcode, Font, TextGeometry } from './vendor/qr-city-vendor.js';
 
 // ---------------------------------------------------------------- state
 const state = {
@@ -17,6 +17,12 @@ const state = {
   seed: 7,
   windows: false,
   ec: 'M',
+  label: 'SCAN ME',
+  frame: true,
+  stand: true,
+  angle: 15,
+  rfid: false,
+  rfidSize: 25,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -82,6 +88,10 @@ function heightFor(r, c, n, maxH, module) {
   const cx = (n - 1) / 2;
   const d = Math.hypot(r - cx, c - cx) / (Math.hypot(cx, cx) || 1); // 0 centre .. 1 corner
   const rnd = hash3(r + 1, c + 1, state.seed);
+  if (state.style === 'fixed') {
+    // Uniform height for every dark module, snapped to 0.2 mm layers.
+    return Math.max(0.2, Math.round(maxH / 0.2) * 0.2);
+  }
   let f;
   if (state.style === 'centre') {
     f = 0.32 + 0.68 * Math.pow(1 - d, 1.35) + (rnd - 0.5) * 0.10;
@@ -99,7 +109,8 @@ function heightFor(r, c, n, maxH, module) {
 
 // ---------------------------------------------------------------- geometry helpers (Z-up, mm)
 function box(w, d, h, x, y, zBottom) {
-  const g = new THREE.BoxGeometry(w, d, h);
+  const g = new THREE.BoxGeometry(w, d, h).toNonIndexed();
+  g.deleteAttribute('uv');
   g.translate(x, y, zBottom + h / 2);
   return g;
 }
@@ -131,6 +142,259 @@ function landmarkParts(module, h, x, y, baseZ, out) {
   out.push(box(module, module, h, x, y, baseZ));
 }
 
+// ---------------------------------------------------------------- plaque extras: label, frame, stand
+let boldFont = null;
+const fontReady = fetch('fonts/helvetiker_bold.typeface.json')
+  .then((r) => r.json())
+  .then((json) => { boldFont = new Font(json); })
+  .catch(() => { boldFont = null; });
+
+function labelStripHeight() {
+  return Math.round(17 * Math.max(0.8, Math.min(1.3, state.size / 100)) * 10) / 10;
+}
+function frameWidth() { return 2.5; }
+
+function cleanGeom(g) {
+  const ng = g.index ? g.toNonIndexed() : g.clone();
+  for (const name of Object.keys(ng.attributes)) if (name !== 'position' && name !== 'normal') ng.deleteAttribute(name);
+  if (!ng.getAttribute('normal')) ng.computeVertexNormals();
+  ng.clearGroups();
+  return ng;
+}
+
+function frameParts(w, yMin, yMax, z0, out) {
+  const fw = frameWidth();
+  const fh = 2.2;
+  const d = yMax - yMin;
+  const ym = (yMin + yMax) / 2;
+  out.push(box(w, fw, fh, 0, yMax - fw / 2, z0));
+  out.push(box(w, fw, fh, 0, yMin + fw / 2, z0));
+  out.push(box(fw, d - 2 * fw, fh, -w / 2 + fw / 2, ym, z0));
+  out.push(box(fw, d - 2 * fw, fh, w / 2 - fw / 2, ym, z0));
+}
+
+function fontSupports(text) {
+  if (!boldFont) return false;
+  const glyphs = boldFont.data && boldFont.data.glyphs;
+  if (!glyphs) return false;
+  for (const ch of text) if (ch !== ' ' && !glyphs[ch]) return false;
+  return true;
+}
+
+function labelParts(text, w, yMin, strip, z0, out) {
+  const relief = 1.8;
+  const fw = state.frame ? frameWidth() : 0;
+  const margin = fw + Math.max(3, w * 0.04);
+  const availW = w - 2 * margin;
+  const availH = strip - 2 * (fw + 1.2);
+  const cy = yMin + strip / 2;
+  const hint = $('label-hint');
+  if (fontSupports(text)) {
+    hint.hidden = true;
+    let size = Math.min(availH * 1.35, w * 0.11);
+    const mk = (sz) => {
+      const g = new TextGeometry(text, { font: boldFont, size: sz, depth: relief, curveSegments: 6, bevelEnabled: false });
+      g.computeBoundingBox();
+      return g;
+    };
+    let g = mk(size);
+    let bb = g.boundingBox;
+    const k = Math.min(1, availW / Math.max(bb.max.x - bb.min.x, 0.01), availH / Math.max(bb.max.y - bb.min.y, 0.01));
+    if (k < 1) { size *= k; g.dispose(); g = mk(size); bb = g.boundingBox; }
+    const cx = (bb.min.x + bb.max.x) / 2;
+    const cyy = (bb.min.y + bb.max.y) / 2;
+    g.translate(-cx, cy - cyy, z0);
+    out.push(cleanGeom(g));
+    return;
+  }
+  // Fallback for CJK / unsupported glyphs: canvas raster -> merged relief runs.
+  hint.hidden = false;
+  const px = 4;
+  const cw = Math.max(8, Math.round(availW * px));
+  const ch = Math.max(8, Math.round(availH * px));
+  const cv = document.createElement('canvas');
+  cv.width = cw; cv.height = ch;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cw, ch);
+  const fam = '"PingFang HK", "Noto Sans CJK HK", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+  let fsz = Math.floor(ch * 0.9);
+  ctx.font = '700 ' + fsz + 'px ' + fam;
+  const m = ctx.measureText(text).width;
+  if (m > cw) { fsz = Math.max(4, Math.floor(fsz * cw / m)); ctx.font = '700 ' + fsz + 'px ' + fam; }
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, cw / 2, ch / 2);
+  const data = ctx.getImageData(0, 0, cw, ch).data;
+  const cell = 1 / px;
+  for (let y = 0; y < ch; y++) {
+    let x = 0;
+    while (x < cw) {
+      if (data[(y * cw + x) * 4] > 110) {
+        let x2 = x;
+        while (x2 + 1 < cw && data[(y * cw + x2 + 1) * 4] > 110) x2++;
+        const runW = (x2 - x + 1) * cell;
+        const bx = -availW / 2 + (x + (x2 - x + 1) / 2) * cell;
+        const by = cy + availH / 2 - (y + 0.5) * cell;
+        out.push(box(runW, cell, relief, bx, by, z0));
+        x = x2 + 1;
+      } else x++;
+    }
+  }
+}
+
+// Stand: side profile (depth Y, height Z) with angled slot cut from the top, extruded along width X.
+function standDims() {
+  const width = state.size + 12;
+  const H = 15;
+  const depth = state.angle === 45 ? 52 : state.angle === 30 ? 47 : 42;
+  const slotW = state.base + 0.35;
+  const slotDepthV = 9.5; // vertical depth from top face -> 5.5 mm floor
+  return { width, H, depth, slotW, slotDepthV };
+}
+function buildStandGeometry() {
+  const { width, H, depth, slotW, slotDepthV } = standDims();
+  const a = (state.angle * Math.PI) / 180;
+  const D = depth / 2;
+  const ax = Math.sin(a), ay = -Math.cos(a); // slot axis, downward + backward
+  const px = Math.cos(a), py = Math.sin(a);  // perpendicular
+  const L = slotDepthV / Math.cos(a);
+  const hw = slotW / 2;
+  const bcU = ax * L, bcV = H + ay * L;
+  const b1 = [bcU + px * hw, bcV + py * hw];
+  const b2 = [bcU - px * hw, bcV - py * hw];
+  const hitTop = (pt) => {
+    const t = (H - pt[1]) / -ay;
+    return [pt[0] + t * -ax, H];
+  };
+  const t1 = hitTop(b1), t2 = hitTop(b2);
+  const backIsB1 = b1[0] > b2[0];
+  const backBot = backIsB1 ? b1 : b2;
+  const frontBot = backIsB1 ? b2 : b1;
+  const backTop = backIsB1 ? t1 : t2;
+  const frontTop = backIsB1 ? t2 : t1;
+  const shape = new THREE.Shape();
+  shape.moveTo(-D, 0);
+  shape.lineTo(D, 0);
+  shape.lineTo(D, H);
+  shape.lineTo(backTop[0], H);
+  shape.lineTo(backBot[0], backBot[1]);
+  shape.lineTo(frontBot[0], frontBot[1]);
+  shape.lineTo(frontTop[0], H);
+  shape.lineTo(-D, H);
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, { depth: width, bevelEnabled: false });
+  // (x=depth, y=height, z=width) -> (width, depth, height): cyclic permutation, det +1
+  const m = new THREE.Matrix4().set(
+    0, 0, 1, 0,
+    1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, 0, 1,
+  );
+  g.applyMatrix4(m);
+  g.translate(-width / 2, 0, 0);
+  return cleanGeom(g);
+}
+
+let standMesh = null;
+const plaqueRoot = new THREE.Group();
+
+function updateStandPreview() {
+  if (!sceneReady || !mats) return;
+  if (standMesh) { scene.remove(standMesh); standMesh.geometry.dispose(); standMesh = null; }
+  if (plaqueRoot.parent !== scene) scene.add(plaqueRoot);
+  if (current && current.group.parent !== plaqueRoot) plaqueRoot.add(current.group);
+  plaqueRoot.rotation.set(0, 0, 0);
+  plaqueRoot.position.set(0, 0, 0);
+  const showStand = state.stand && viewMode === 'side' && current;
+  if (showStand) {
+    standMesh = new THREE.Mesh(buildStandGeometry(), mats.stand);
+    standMesh.castShadow = true;
+    standMesh.receiveShadow = true;
+    scene.add(standMesh);
+    const a = (state.angle * Math.PI) / 180;
+    plaqueRoot.rotation.x = Math.PI / 2 - a;
+    const { H, slotDepthV } = standDims();
+    const L = slotDepthV / Math.cos(a);
+    // Reference: centre of the plaque's bottom edge on its back face (local z = 0).
+    const ref = new THREE.Vector3(0, current.yMin, 0).applyEuler(plaqueRoot.rotation);
+    const slotBottom = new THREE.Vector3(0, Math.sin(a) * L, H - Math.cos(a) * L);
+    plaqueRoot.position.copy(slotBottom).sub(ref);
+    // centre the plaque thickness in the slot
+    const shift = (state.base + 0.35) / 2 - state.base / 2;
+    plaqueRoot.position.y += Math.cos(a) * (state.base / 2) ;
+    plaqueRoot.position.z += Math.sin(a) * (state.base / 2);
+  }
+  const ds = $('download-stand');
+  if (ds) ds.hidden = !state.stand;
+  requestRender();
+}
+
+function pocketDepth() {
+  return Math.max(0.2, Math.min(1.0, state.base - 1.0));
+}
+function pocketRadius() {
+  return Math.min(state.rfidSize / 2 + 0.4, state.size / 2 - 4);
+}
+// Base plate with a circular flush recess on the back face (z = 0), centred behind the QR area.
+function basePlateWithPocket(w, yMin, yMax, thickness) {
+  const pd = pocketDepth();
+  const r = pocketRadius();
+  const x0 = -w / 2, x1 = w / 2;
+  const N = 96;
+  const pos = [];
+  const tri = (a, b, c) => { pos.push(...a, ...b, ...c); };
+  const quad = (a, b, c, d) => { tri(a, b, c); tri(a, c, d); };
+  const ring = [];
+  for (let i = 0; i < N; i++) {
+    const t = (i / N) * Math.PI * 2;
+    ring.push([r * Math.cos(t), r * Math.sin(t)]);
+  }
+  // Back face (z = 0): rectangle with circular hole, normal -Z.
+  const shape = new THREE.Shape();
+  shape.moveTo(x0, yMin); shape.lineTo(x1, yMin); shape.lineTo(x1, yMax); shape.lineTo(x0, yMax); shape.closePath();
+  const hole = new THREE.Path();
+  hole.moveTo(ring[0][0], ring[0][1]);
+  for (let i = N - 1; i > 0; i--) hole.lineTo(ring[i][0], ring[i][1]);
+  hole.closePath();
+  shape.holes.push(hole);
+  const sg = new THREE.ShapeGeometry(shape, 1);
+  const sp = sg.getAttribute('position');
+  const idx = sg.index;
+  const count = idx ? idx.count : sp.count;
+  for (let i = 0; i < count; i += 3) {
+    const ids = [0, 1, 2].map((k) => (idx ? idx.getX(i + k) : i + k));
+    const v = ids.map((j) => [sp.getX(j), sp.getY(j), 0]);
+    // ensure normal -Z
+    const ux = v[1][0] - v[0][0], uy = v[1][1] - v[0][1];
+    const vx = v[2][0] - v[0][0], vy = v[2][1] - v[0][1];
+    if (ux * vy - uy * vx > 0) tri(v[0], v[2], v[1]); else tri(v[0], v[1], v[2]);
+  }
+  sg.dispose();
+  // Pocket ceiling (z = pd), normal -Z.
+  for (let i = 0; i < N; i++) {
+    const a = ring[i], b = ring[(i + 1) % N];
+    tri([0, 0, pd], [b[0], b[1], pd], [a[0], a[1], pd]);
+  }
+  // Pocket wall, normals facing the axis.
+  for (let i = 0; i < N; i++) {
+    const a = ring[i], b = ring[(i + 1) % N];
+    quad([a[0], a[1], 0], [a[0], a[1], pd], [b[0], b[1], pd], [b[0], b[1], 0]);
+  }
+  // Front face (z = thickness), normal +Z.
+  quad([x0, yMin, thickness], [x1, yMin, thickness], [x1, yMax, thickness], [x0, yMax, thickness]);
+  // Outer walls, continuous from z = 0 to thickness.
+  const T = thickness;
+  quad([x0, yMin, 0], [x0, yMin, T], [x1, yMin, T], [x1, yMin, 0]);
+  quad([x1, yMin, 0], [x1, yMin, T], [x1, yMax, T], [x1, yMax, 0]);
+  quad([x1, yMax, 0], [x1, yMax, T], [x0, yMax, T], [x0, yMax, 0]);
+  quad([x0, yMax, 0], [x0, yMax, T], [x0, yMin, T], [x0, yMin, 0]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
 // ---------------------------------------------------------------- model build
 let current = null; // { group, exportGeoms, stats, matrix }
 
@@ -141,7 +405,7 @@ function buildModel() {
     err.hidden = false;
     err.textContent = state.mode === 'wifi' ? '請輸入 Wi-Fi 名稱（SSID）' : '請輸入內容以生成 QR 城市';
     $('download').disabled = true;
-    if (current) { scene.remove(current.group); disposeGroup(current.group); current = null; }
+    if (current) { current.group.removeFromParent(); disposeGroup(current.group); current = null; }
     $('stat-modules').textContent = '–';
     $('stat-grams').textContent = '–';
     $('stat-time').textContent = '–';
@@ -165,7 +429,16 @@ function buildModel() {
   const half = state.size / 2;
   const baseZ = state.base;
 
-  const baseGeom = box(state.size, state.size, state.base, 0, 0, 0);
+  const label = state.label.trim();
+  const labelStrip = label ? labelStripHeight() : 0;
+  const yMin = -half - labelStrip;
+  const yMax = half;
+  const depth = yMax - yMin;
+  const yMid = (yMin + yMax) / 2;
+
+  const baseGeom = state.rfid
+    ? basePlateWithPocket(state.size, yMin, yMax, state.base)
+    : box(state.size, depth, state.base, 0, yMid, 0);
   const darkGeoms = [];
   const landmarkGeoms = [];
   let darkCount = 0;
@@ -197,22 +470,34 @@ function buildModel() {
   cityMesh.receiveShadow = true;
   group.add(baseMesh, cityMesh);
 
+  const extraDark = [];
+  if (state.frame) frameParts(state.size, yMin, yMax, baseZ - 0.01, extraDark);
+  if (label) labelParts(label, state.size, yMin, labelStrip, baseZ - 0.01, extraDark);
+  let darkAll = darkMerged;
+  if (extraDark.length) {
+    darkAll = mergeGeometries([darkMerged].concat(extraDark), false);
+    cityMesh.geometry = darkAll;
+  }
+
   // Export geometry: base + all buildings, already Z-up.
-  const exportGeom = mergeGeometries([baseGeom.clone(), darkMerged.clone()], false);
+  const exportGeom = mergeGeometries([baseGeom.clone(), darkAll.clone()], false);
 
   const vol = volumeMm3(exportGeom);
   const stats = estimatePrint(vol, darkCount, module);
 
-  if (current) { scene.remove(current.group); disposeGroup(current.group); }
-  scene.add(group);
-  current = { group, exportGeom, stats, matrix, module, n };
+  if (current) { current.group.removeFromParent(); disposeGroup(current.group); }
+  plaqueRoot.add(group);
+  current = { group, exportGeom, stats, matrix, module, n, yMin, yMax, depth, yMid, labelStrip };
+  updateStandPreview();
 
   $('stat-modules').textContent = n + ' × ' + n;
   $('stat-grams').textContent = Math.round(stats.grams) + ' g';
   $('stat-time').textContent = formatTime(stats.minutes);
 
   fitShadow(state.size, state.base + state.tower);
+  resize();
   if (!userMoved && viewMode === 'side') frameView('side', false);
+  if (viewMode === 'side') applyZoomSide();
   setFlat(viewMode === 'top' && !anim);
   requestRender();
 }
@@ -305,16 +590,17 @@ function initScene() {
     city: new THREE.MeshStandardMaterial({ color: 0x161b26, roughness: 0.7, metalness: 0 }),
     baseFlat: new THREE.MeshBasicMaterial({ color: 0xf4f5f7 }),
     cityFlat: new THREE.MeshBasicMaterial({ color: 0x161b26 }),
+    stand: new THREE.MeshStandardMaterial({ color: 0x3a4458, roughness: 0.75, metalness: 0 }),
   };
 
   controls = new OrbitControls(cameraP, canvas);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.minDistance = 40;
-  controls.maxDistance = 1200;
+  controls.maxDistance = 6000;
   controls.maxPolarAngle = Math.PI * 0.495;
   controls.addEventListener('start', () => { userMoved = true; anim = null; });
-  controls.addEventListener('change', () => { requestRender(); syncZoomFromCamera(); });
+  controls.addEventListener('change', () => { requestRender(); if (!programmaticCam) syncZoomFromCamera(); });
   controls.enableZoom = true;
 
   new ResizeObserver(resize).observe(stage);
@@ -346,14 +632,45 @@ function resize() {
   cameraP.aspect = w / h;
   cameraP.updateProjectionMatrix();
   const aspect = w / h;
-  const span = state.size * 1.12;
-  if (aspect >= 1) { cameraO.top = span / 2; cameraO.bottom = -span / 2; cameraO.left = (-span * aspect) / 2; cameraO.right = (span * aspect) / 2; }
-  else { cameraO.left = -span / 2; cameraO.right = span / 2; cameraO.top = span / 2 / aspect; cameraO.bottom = -span / 2 / aspect; }
+  const depth = current ? current.depth : state.size;
+  const halfW = state.size / 2;
+  const halfH = depth / 2;
+  const half = Math.max(halfW / aspect, halfH) * 1.2;
+  cameraO.top = half; cameraO.bottom = -half; cameraO.left = -half * aspect; cameraO.right = half * aspect;
   cameraO.updateProjectionMatrix();
   if (!userMoved && viewMode === 'side') frameView('side', false);
+  if (viewMode === 'side') applyZoomSide();
   if (viewMode === 'side' && !userMoved) applyZoomSide();
   updateOrthoZoom();
   requestRender();
+}
+
+// Fit the 100% view so the whole visible assembly (plaque incl. label strip + desk stand)
+// fits inside both the horizontal and vertical viewport with ~15-20% breathing room,
+// regardless of window aspect ratio.
+function contentBox() {
+  const box = new THREE.Box3();
+  const add = (obj) => { if (!obj) return; obj.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(obj); if (!b.isEmpty()) box.union(b); };
+  if (current) add(plaqueRoot);
+  if (standMesh) add(standMesh);
+  return box;
+}
+function fitSidePose() {
+  const fallbackTarget = new THREE.Vector3(0, 0, state.base + state.tower * 0.35);
+  const pose = sidePose();
+  const box = contentBox();
+  if (box.isEmpty()) return { pose, target: fallbackTarget };
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  const target = sphere.center.clone();
+  const dir = pose.clone().sub(fallbackTarget).normalize();
+  const vFov = THREE.MathUtils.degToRad(cameraP.fov);
+  const aspect = cameraP.aspect || 1;
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+  const baseDist = (sphere.radius / Math.sin(Math.min(vFov, hFov) / 2)) * 1.18;
+  return { pose: target.clone().addScaledVector(dir, baseDist), target };
+}
+function topCentre() {
+  return current ? current.yMid : 0;
 }
 
 function sidePose() {
@@ -366,18 +683,19 @@ function topPose() {
   return new THREE.Vector3(0, 0, state.size * 3);
 }
 
-// ---------------------------------------------------------------- zoom (50%..200%)
+// ---------------------------------------------------------------- zoom (25%..200%)
 let zoomPct = 100;
+let programmaticCam = false;
 function sideBaseDistance() {
-  const target = new THREE.Vector3(0, 0, state.base + state.tower * 0.35);
-  return sidePose().distanceTo(target);
+  const fit = fitSidePose();
+  return fit.pose.distanceTo(fit.target);
 }
 function updateZoomUI() {
   const el = $('zoom');
   el.value = String(Math.round(zoomPct));
   $('zoom-out-label').textContent = Math.round(zoomPct) + '%';
   setPct(el);
-  $('zoom-out').disabled = zoomPct <= 50;
+  $('zoom-out').disabled = zoomPct <= 25;
   $('zoom-in').disabled = zoomPct >= 200;
 }
 function applyZoomSide() {
@@ -395,7 +713,7 @@ function updateOrthoZoom() {
   requestRender();
 }
 function setZoom(pct) {
-  zoomPct = Math.max(50, Math.min(200, pct));
+  zoomPct = Math.max(25, Math.min(200, pct));
   if (viewMode === 'top') updateOrthoZoom();
   else applyZoomSide();
   updateZoomUI();
@@ -404,18 +722,28 @@ function syncZoomFromCamera() {
   if (viewMode !== 'side' || anim) return;
   const d = cameraP.position.distanceTo(controls.target);
   if (d <= 0) return;
-  const pct = Math.max(50, Math.min(200, (sideBaseDistance() / d) * 100));
+  const pct = Math.max(25, Math.min(200, (sideBaseDistance() / d) * 100));
   if (Math.abs(pct - zoomPct) > 0.5) { zoomPct = pct; updateZoomUI(); }
 }
 
 function frameView(mode, animate) {
-  const target = new THREE.Vector3(0, 0, (state.base + state.tower * 0.35) * (mode === 'top' ? 0 : 1));
-  const to = mode === 'top' ? topPose() : sidePose();
+  let target = new THREE.Vector3(0, 0, (state.base + state.tower * 0.35) * (mode === 'top' ? 0 : 1));
+  let to;
+  if (mode === 'top') {
+    target = new THREE.Vector3(0, topCentre(), 0);
+    to = topPose().add(new THREE.Vector3(0, topCentre(), 0));
+  } else {
+    const fit = fitSidePose();
+    to = fit.pose;
+    target = fit.target;
+  }
   if (!animate) {
+    programmaticCam = true;
     cameraP.position.copy(to);
     controls.target.copy(target);
     cameraP.lookAt(target);
     controls.update();
+    programmaticCam = false;
     anim = null;
   } else {
     anim = {
@@ -481,9 +809,9 @@ function tick(now) {
   if (needsRender && sceneReady) {
     needsRender = false;
     if (viewMode === 'top' && !anim) {
-      cameraO.position.copy(topPose());
+      cameraO.position.copy(topPose()).add(new THREE.Vector3(0, topCentre(), 0));
       cameraO.up.set(0, 1, 0);
-      cameraO.lookAt(0, 0, 0);
+      cameraO.lookAt(0, topCentre(), 0);
       renderer.render(scene, cameraO);
     } else {
       renderer.render(scene, cameraP);
@@ -581,8 +909,52 @@ bindSlider('tower', 'tower', (v) => v + ' mm');
 bindSlider('base', 'base', (v) => (Math.round(v * 10) / 10) + ' mm');
 bindSlider('quiet', 'quiet', (v) => v + ' 格');
 
-$('view-side').addEventListener('click', () => { userMoved = false; controls.enabled = true; frameView('side', true); });
-$('view-top').addEventListener('click', () => { userMoved = false; frameView('top', true); });
+$('view-side').addEventListener('click', () => { userMoved = false; controls.enabled = true; frameView('side', true); updateStandPreview(); });
+$('view-top').addEventListener('click', () => { userMoved = false; frameView('top', true); updateStandPreview(); });
+
+$('label-input').addEventListener('input', (e) => { state.label = e.target.value.slice(0, 28); rebuildSoon(); });
+$('frame').addEventListener('click', () => {
+  state.frame = !state.frame;
+  $('frame').setAttribute('aria-checked', String(state.frame));
+  buildModel();
+});
+$('stand').addEventListener('click', () => {
+  state.stand = !state.stand;
+  $('stand').setAttribute('aria-checked', String(state.stand));
+  $('stand-angle-row').hidden = !state.stand;
+  userMoved = false;
+  updateStandPreview();
+  if (viewMode === 'side') frameView('side', false);
+  if (viewMode === 'side') applyZoomSide();
+});
+radioGroup('stand-angle', 'angle', (v) => { state.angle = parseInt(v, 10); userMoved = false; updateStandPreview(); if (viewMode === 'side') { frameView('side', false); applyZoomSide(); } });
+
+$('rfid').addEventListener('click', () => {
+  state.rfid = !state.rfid;
+  $('rfid').setAttribute('aria-checked', String(state.rfid));
+  $('rfid-size-row').hidden = !state.rfid;
+  buildModel();
+});
+radioGroup('rfid-size', 'rfid', (v) => { state.rfidSize = parseInt(v, 10); buildModel(); });
+
+function downloadGeom(geom, name) {
+  const exporter = new STLExporter();
+  const mesh = new THREE.Mesh(geom);
+  mesh.updateMatrixWorld(true);
+  const data = exporter.parse(mesh, { binary: true });
+  const blob = new Blob([data], { type: 'model/stl' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  $('status').textContent = '已下載 ' + name;
+}
+$('download-stand').addEventListener('click', () => {
+  downloadGeom(buildStandGeometry(), 'qr-city-stand-' + Math.round(state.size) + 'mm-' + state.angle + 'deg.stl');
+});
 
 $('download').addEventListener('click', () => {
   if (!current) return;
@@ -612,12 +984,137 @@ window.__qrcity = {
   get animating() { return !!anim; },
 };
 
+
+// ---------------------------------------------------------------- share settings link (never includes the Wi-Fi password)
+function shareParams() {
+  const p = new URLSearchParams();
+  p.set('mode', state.mode);
+  if (state.mode === 'url') p.set('url', state.url);
+  if (state.mode === 'text') p.set('text', state.text);
+  if (state.mode === 'wifi') { p.set('ssid', state.ssid); p.set('enc', state.enc); }
+  p.set('size', String(state.size));
+  p.set('tower', String(state.tower));
+  p.set('base', String(state.base));
+  p.set('quiet', String(state.quiet));
+  p.set('style', state.style);
+  p.set('seed', String(state.seed));
+  p.set('windows', state.windows ? '1' : '0');
+  p.set('ec', state.ec);
+  p.set('label', state.label);
+  p.set('frame', state.frame ? '1' : '0');
+  p.set('stand', state.stand ? '1' : '0');
+  p.set('angle', String(state.angle));
+  p.set('rfid', state.rfid ? '1' : '0');
+  p.set('rfidSize', String(state.rfidSize));
+  p.set('theme', root.dataset.appearance || 'system');
+  p.set('zoom', String(Math.round(zoomPct)));
+  return p;
+}
+function shareUrl() {
+  const u = new URL(location.href);
+  u.search = shareParams().toString();
+  u.hash = '';
+  return u.toString();
+}
+function numParam(p, key, min, max, step) {
+  if (!p.has(key)) return null;
+  let v = parseFloat(p.get(key));
+  if (!Number.isFinite(v)) return null;
+  v = Math.max(min, Math.min(max, v));
+  if (step) v = Math.round((v - min) / step) * step + min;
+  return Math.round(v * 1000) / 1000;
+}
+function boolParam(p, key) {
+  if (!p.has(key)) return null;
+  const v = p.get(key);
+  if (v === '1' || v === 'true') return true;
+  if (v === '0' || v === 'false') return false;
+  return null;
+}
+function applyShareParams() {
+  const p = new URLSearchParams(location.search);
+  if (![...p.keys()].length && location.hash.length > 1) {
+    new URLSearchParams(location.hash.slice(1)).forEach((v, k) => p.set(k, v));
+  }
+  if (![...p.keys()].length) return null;
+  const mode = p.get('mode');
+  if (['url', 'wifi', 'text'].includes(mode)) state.mode = mode;
+  if (p.has('url')) state.url = p.get('url').slice(0, 500);
+  if (p.has('text')) state.text = p.get('text').slice(0, 500);
+  if (p.has('ssid')) state.ssid = p.get('ssid').slice(0, 64);
+  if (['WPA', 'WEP', 'nopass'].includes(p.get('enc'))) state.enc = p.get('enc');
+  const size = numParam(p, 'size', 60, 150, 1); if (size != null) state.size = size;
+  const tower = numParam(p, 'tower', 2, 40, 1); if (tower != null) state.tower = tower;
+  const base = numParam(p, 'base', 2, 4, 0.2); if (base != null) state.base = base;
+  const quiet = numParam(p, 'quiet', 1, 4, 1); if (quiet != null) state.quiet = quiet;
+  if (['random', 'centre', 'wave', 'fixed'].includes(p.get('style'))) state.style = p.get('style');
+  const seed = numParam(p, 'seed', 1, 2147483646, 1); if (seed != null) state.seed = seed;
+  const windows = boolParam(p, 'windows'); if (windows != null) state.windows = windows;
+  if (['L', 'M', 'Q'].includes(p.get('ec'))) state.ec = p.get('ec');
+  if (p.has('label')) state.label = p.get('label').slice(0, 28);
+  const frame = boolParam(p, 'frame'); if (frame != null) state.frame = frame;
+  const stand = boolParam(p, 'stand'); if (stand != null) state.stand = stand;
+  const angle = parseInt(p.get('angle'), 10); if ([15, 30, 45].includes(angle)) state.angle = angle;
+  const rfid = boolParam(p, 'rfid'); if (rfid != null) state.rfid = rfid;
+  const rs = parseInt(p.get('rfidSize'), 10); if ([25, 30].includes(rs)) state.rfidSize = rs;
+  const theme = p.get('theme');
+  if (['system', 'light', 'dark'].includes(theme)) applyAppearance(theme);
+  const zoom = numParam(p, 'zoom', 25, 200, null);
+  syncControlsFromState();
+  return zoom;
+}
+function setRadio(containerId, attr, value) {
+  $(containerId).querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(String(b.dataset[attr]) === String(value))));
+}
+function syncControlsFromState() {
+  document.querySelectorAll('.segmented[role="tablist"] button').forEach((x) => x.setAttribute('aria-selected', String(x.dataset.mode === state.mode)));
+  document.querySelectorAll('[data-mode-panel]').forEach((pn) => { pn.hidden = pn.dataset.modePanel !== state.mode; });
+  $('url-input').value = state.url;
+  $('wifi-ssid').value = state.ssid;
+  $('text-input').value = state.text;
+  setRadio('wifi-enc', 'enc', state.enc);
+  $('wifi-pass').closest('.input-wrap').style.display = state.enc === 'nopass' ? 'none' : '';
+  setRadio('style', 'style', state.style);
+  $('reseed').disabled = state.style !== 'random';
+  setRadio('ec', 'ec', state.ec);
+  $('windows').setAttribute('aria-checked', String(state.windows));
+  for (const k of ['size', 'tower', 'base', 'quiet']) { $(k).value = String(state[k]); $(k).dispatchEvent(new Event('input')); }
+  $('label-input').value = state.label;
+  $('frame').setAttribute('aria-checked', String(state.frame));
+  $('stand').setAttribute('aria-checked', String(state.stand));
+  $('stand-angle-row').hidden = !state.stand;
+  setRadio('stand-angle', 'angle', state.angle);
+  $('rfid').setAttribute('aria-checked', String(state.rfid));
+  $('rfid-size-row').hidden = !state.rfid;
+  setRadio('rfid-size', 'rfid', state.rfidSize);
+}
+let shareTimer = 0;
+$('share-link').addEventListener('click', async () => {
+  const url = shareUrl();
+  let ok = false;
+  try { await navigator.clipboard.writeText(url); ok = true; } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = url; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    ta.remove();
+  }
+  const omit = state.mode === 'wifi' && state.pass && state.enc !== 'nopass';
+  $('share-label').textContent = ok ? (omit ? '已複製（唔含 Wi-Fi 密碼）' : '已複製連結') : '複製失敗';
+  clearTimeout(shareTimer);
+  shareTimer = setTimeout(() => { $('share-label').textContent = '複製設定連結'; }, 2000);
+});
+
 // ---------------------------------------------------------------- boot
 applyAppearance(root.dataset.appearance || 'system');
 try {
   initScene();
   updateWarns();
-  buildModel();
+  const sharedZoom = applyShareParams();
+  fontReady.then(() => {
+    buildModel();
+    if (sharedZoom != null) setZoom(sharedZoom);
+  });
   requestAnimationFrame(tick);
 } catch (e) {
   const err = $('stage-error');

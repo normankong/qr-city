@@ -301,3 +301,20 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); 
   .stage { height: 420px; }
   .topbar { flex-wrap: wrap; }
 }
+
+.info-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--fill);
+  border: 1px solid var(--separator);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.info-callout svg { flex: 0 0 auto; margin-top: 2px; color: var(--accent); }
+#wifi-enc button { white-space: nowrap; }
+#wifi-enc button[data-enc="WPA"] { flex: 1.9 1 0; }

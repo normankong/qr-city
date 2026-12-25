@@ -167,13 +167,20 @@ function cleanGeom(g) {
   return ng;
 }
 
+// Length of plaque (along its face) that sits inside the stand slot, plus 0.5 mm clearance.
+function insertionLength() {
+  const a = (state.angle * Math.PI) / 180;
+  return standDims().slotDepthV / Math.cos(a) + 0.5;
+}
 function frameParts(w, yMin, yMax, z0, out) {
   const fw = frameWidth();
   const fh = 2.2;
-  const d = yMax - yMin;
-  const ym = (yMin + yMax) / 2;
+  // With the stand on, keep the insertion tongue free of the raised frame so it fits the slot.
+  const yBot = state.stand ? yMin + insertionLength() : yMin;
+  const d = yMax - yBot;
+  const ym = (yBot + yMax) / 2;
   out.push(box(w, fw, fh, 0, yMax - fw / 2, z0));
-  out.push(box(w, fw, fh, 0, yMin + fw / 2, z0));
+  out.push(box(w, fw, fh, 0, yBot + fw / 2, z0));
   out.push(box(fw, d - 2 * fw, fh, -w / 2 + fw / 2, ym, z0));
   out.push(box(fw, d - 2 * fw, fh, w / 2 - fw / 2, ym, z0));
 }
@@ -264,7 +271,7 @@ function standDims() {
 }
 function buildStandGeometry() {
   const { width, H, depth, slotW, slotDepthV } = standDims();
-  const a = (state.angle * Math.PI) / 180;
+  const a = -(state.angle * Math.PI) / 180; // mirrored so the slot leans back, matching the plaque
   const D = depth / 2;
   const ax = Math.sin(a), ay = -Math.cos(a); // slot axis, downward + backward
   const px = Math.cos(a), py = Math.sin(a);  // perpendicular
@@ -328,12 +335,12 @@ function updateStandPreview() {
     const L = slotDepthV / Math.cos(a);
     // Reference: centre of the plaque's bottom edge on its back face (local z = 0).
     const ref = new THREE.Vector3(0, current.yMin, 0).applyEuler(plaqueRoot.rotation);
-    const slotBottom = new THREE.Vector3(0, Math.sin(a) * L, H - Math.cos(a) * L);
+    const slotBottom = new THREE.Vector3(0, -Math.sin(a) * L, H - Math.cos(a) * L);
     plaqueRoot.position.copy(slotBottom).sub(ref);
     // centre the plaque thickness in the slot
     const shift = (state.base + 0.35) / 2 - state.base / 2;
     plaqueRoot.position.y += Math.cos(a) * (state.base / 2) ;
-    plaqueRoot.position.z += Math.sin(a) * (state.base / 2);
+    plaqueRoot.position.z -= Math.sin(a) * (state.base / 2);
   }
   const ds = $('download-stand');
   if (ds) ds.hidden = !state.stand;
@@ -938,12 +945,12 @@ $('stand').addEventListener('click', () => {
   $('stand').setAttribute('aria-checked', String(state.stand));
   $('stand-angle-row').hidden = !state.stand;
   userMoved = false;
-  if (!state.label.trim()) { buildModel(); return; }
+  if (!state.label.trim() || state.frame) { buildModel(); return; }
   updateStandPreview();
   if (viewMode === 'side') frameView('side', false);
   if (viewMode === 'side') applyZoomSide();
 });
-radioGroup('stand-angle', 'angle', (v) => { state.angle = parseInt(v, 10); userMoved = false; updateStandPreview(); if (viewMode === 'side') { frameView('side', false); applyZoomSide(); } });
+radioGroup('stand-angle', 'angle', (v) => { state.angle = parseInt(v, 10); if (state.stand && state.frame) buildModel(); userMoved = false; updateStandPreview(); if (viewMode === 'side') { frameView('side', false); applyZoomSide(); } });
 
 $('rfid').addEventListener('click', () => {
   state.rfid = !state.rfid;
@@ -1167,13 +1174,13 @@ function saveBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
-// ---------------------------------------------------------------- share settings link (never includes the Wi-Fi password)
+// ---------------------------------------------------------------- share settings link (all settings, stored in the URL hash)
 function shareParams() {
   const p = new URLSearchParams();
   p.set('mode', state.mode);
   if (state.mode === 'url') p.set('url', state.url);
   if (state.mode === 'text') p.set('text', state.text);
-  if (state.mode === 'wifi') { p.set('ssid', state.ssid); p.set('enc', state.enc); }
+  if (state.mode === 'wifi') { p.set('ssid', state.ssid); p.set('enc', state.enc); p.set('pass', state.pass); }
   p.set('size', String(state.size));
   p.set('tower', String(state.tower));
   p.set('base', String(state.base));
@@ -1195,8 +1202,8 @@ function shareParams() {
 }
 function shareUrl() {
   const u = new URL(location.href);
-  u.search = shareParams().toString();
-  u.hash = '';
+  u.search = '';
+  u.hash = shareParams().toString();
   return u.toString();
 }
 function numParam(p, key, min, max, step) {
@@ -1215,16 +1222,14 @@ function boolParam(p, key) {
   return null;
 }
 function applyShareParams() {
-  const p = new URLSearchParams(location.search);
-  if (![...p.keys()].length && location.hash.length > 1) {
-    new URLSearchParams(location.hash.slice(1)).forEach((v, k) => p.set(k, v));
-  }
+  const p = new URLSearchParams(location.hash.length > 1 ? location.hash.slice(1) : location.search);
   if (![...p.keys()].length) return null;
   const mode = p.get('mode');
   if (['url', 'wifi', 'text'].includes(mode)) state.mode = mode;
   if (p.has('url')) state.url = p.get('url').slice(0, 500);
   if (p.has('text')) state.text = p.get('text').slice(0, 500);
   if (p.has('ssid')) state.ssid = p.get('ssid').slice(0, 64);
+  if (p.has('pass')) state.pass = p.get('pass').slice(0, 128);
   if (['WPA', 'WEP', 'nopass'].includes(p.get('enc'))) state.enc = p.get('enc');
   const size = numParam(p, 'size', 60, 150, 1); if (size != null) state.size = size;
   const tower = numParam(p, 'tower', 2, 40, 1); if (tower != null) state.tower = tower;
@@ -1255,6 +1260,7 @@ function syncControlsFromState() {
   document.querySelectorAll('[data-mode-panel]').forEach((pn) => { pn.hidden = pn.dataset.modePanel !== state.mode; });
   $('url-input').value = state.url;
   $('wifi-ssid').value = state.ssid;
+  $('wifi-pass').value = state.pass;
   $('text-input').value = state.text;
   setRadio('wifi-enc', 'enc', state.enc);
   $('wifi-pass').closest('.input-wrap').style.display = state.enc === 'nopass' ? 'none' : '';
@@ -1285,8 +1291,7 @@ $('share-link').addEventListener('click', async () => {
     try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
     ta.remove();
   }
-  const omit = state.mode === 'wifi' && state.pass && state.enc !== 'nopass';
-  $('share-label').textContent = ok ? (omit ? '已複製（唔含 Wi-Fi 密碼）' : '已複製連結') : '複製失敗';
+  $('share-label').textContent = ok ? '已複製連結' : '複製失敗';
   clearTimeout(shareTimer);
   shareTimer = setTimeout(() => { $('share-label').textContent = '複製設定連結'; }, 2000);
 });

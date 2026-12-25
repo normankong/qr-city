@@ -317,4 +317,3 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); 
 }
 .info-callout svg { flex: 0 0 auto; margin-top: 2px; color: var(--accent); }
 #wifi-enc button { white-space: nowrap; }
-#wifi-enc button[data-enc="WPA"] { flex: 1.9 1 0; }

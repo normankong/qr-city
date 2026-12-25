@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>QR City · QR 城市生成器</title>
+<link rel="icon" href="hailicorn-logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<script>
+  (function () {
+    try {
+      var p = localStorage.getItem('qrcity-appearance') || 'system';
+      var dark = p === 'dark' || (p === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      document.documentElement.dataset.appearance = p;
+    } catch (e) { document.documentElement.dataset.theme = 'light'; }
+  })();
+</script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 40 40" width="40" height="40">
+          <g fill="currentColor">
+            <path d="M2 2h14v14H2zm3 3v8h8V5z"/>
+            <rect x="7" y="7" width="4" height="4"/>
+            <path d="M24 2h14v14H24zm3 3v8h8V5z"/>
+            <rect x="29" y="7" width="4" height="4"/>
+            <path d="M2 24h14v14H2zm3 3v8h8v-8z"/>
+            <rect x="7" y="29" width="4" height="4"/>
+            <rect x="20" y="20" width="4" height="4"/>
+            <rect x="27" y="20" width="3" height="3"/>
+            <rect x="34" y="21" width="4" height="4"/>
+            <rect x="20" y="27" width="3" height="3"/>
+            <rect x="25" y="26" width="4" height="4"/>
+            <rect x="32" y="28" width="3" height="3"/>
+            <rect x="21" y="34" width="4" height="4"/>
+            <rect x="28" y="33" width="3" height="4"/>
+            <rect x="34" y="34" width="4" height="4"/>
+          </g>
+        </svg>
+      </span>
+      <div class="brand-text">
+        <h1>QR City</h1>
+        <p>QR 城市生成器</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <div class="hailicorn" title="Hailicorn">
+        <img src="hailicorn-logo.svg" alt="" width="22" height="19">
+        <span>Hailicorn</span>
+      </div>
+      <div class="appearance" role="radiogroup" aria-label="外觀 Appearance">
+        <button type="button" role="radio" data-appearance="system" aria-checked="true">System</button>
+        <button type="button" role="radio" data-appearance="light" aria-checked="false">Light</button>
+        <button type="button" role="radio" data-appearance="dark" aria-checked="false">Dark</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel controls" aria-label="設定">
+      <div class="controls-scroll">
+        <div class="segmented" role="tablist" aria-label="內容類型">
+          <button type="button" role="tab" data-mode="url" aria-selected="true">URL</button>
+          <button type="button" role="tab" data-mode="wifi" aria-selected="false">Wi-Fi</button>
+          <button type="button" role="tab" data-mode="text" aria-selected="false">文字</button>
+        </div>
+
+        <div class="mode" data-mode-panel="url">
+          <label class="field-label" for="url-input">連結</label>
+          <div class="input-wrap">
+            <input id="url-input" type="url" inputmode="url" autocomplete="off" spellcheck="false" value="https://example.com" placeholder="https://example.com">
+            <button type="button" class="icon-btn clear-btn" data-clear="url-input" aria-label="清除連結">
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="mode" data-mode-panel="wifi" hidden>
+          <label class="field-label" for="wifi-ssid">Wi-Fi 名稱（SSID）</label>
+          <div class="input-wrap">
+            <input id="wifi-ssid" type="text" autocomplete="off" spellcheck="false" placeholder="MyHomeWiFi">
+          </div>
+          <label class="field-label" for="wifi-pass">密碼</label>
+          <div class="input-wrap">
+            <form onsubmit="return false" style="display:contents"><input id="wifi-pass" type="password" autocomplete="off" spellcheck="false" placeholder="密碼">
+            <button type="button" class="icon-btn text-btn" id="wifi-toggle" aria-pressed="false">顯示</button>
+          </div></form>
+          <span class="field-label" id="wifi-enc-label">加密</span>
+          <div class="segmented small" role="radiogroup" aria-labelledby="wifi-enc-label" id="wifi-enc">
+            <button type="button" role="radio" data-enc="WPA" aria-checked="true">WPA/WPA2</button>
+            <button type="button" role="radio" data-enc="WEP" aria-checked="false">WEP</button>
+            <button type="button" role="radio" data-enc="nopass" aria-checked="false">無密碼</button>
+          </div>
+        </div>
+
+        <div class="mode" data-mode-panel="text" hidden>
+          <label class="field-label" for="text-input">文字</label>
+          <textarea id="text-input" rows="3" placeholder="輸入任何文字"></textarea>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="slider-row">
+          <div class="slider-head"><label for="size">大小</label><output class="value-pill num" id="size-out" for="size">100 mm</output></div>
+          <input type="range" id="size" min="60" max="150" step="1" value="100">
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><label for="tower">塔高</label><output class="value-pill num" id="tower-out" for="tower">24 mm</output></div>
+          <input type="range" id="tower" min="10" max="40" step="1" value="24">
+          <p class="warn" id="tower-warn" hidden>
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 1.8l6.6 11.6H1.4z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6.2v3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.4" r="0.9" fill="currentColor"/></svg>
+            <span>超過 30 mm 側面陰影可能影響掃描</span>
+          </p>
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><label for="base">底板厚度</label><output class="value-pill num" id="base-out" for="base">3 mm</output></div>
+          <input type="range" id="base" min="2" max="4" step="0.2" value="3">
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><label for="quiet">留白邊距</label><output class="value-pill num" id="quiet-out" for="quiet">2 格</output></div>
+          <input type="range" id="quiet" min="1" max="4" step="1" value="2">
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-head"><span class="field-label inline" id="style-label">高度風格</span><button type="button" class="link-btn" id="reseed">換款</button></div>
+          <div class="segmented small" role="radiogroup" aria-labelledby="style-label" id="style">
+            <button type="button" role="radio" data-style="random" aria-checked="true">隨機</button>
+            <button type="button" role="radio" data-style="centre" aria-checked="false">中央高塔</button>
+            <button type="button" role="radio" data-style="wave" aria-checked="false">波浪</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <label for="windows">建築窗戶</label>
+          <button type="button" class="switch" id="windows" role="switch" aria-checked="false" aria-label="建築窗戶"><span></span></button>
+        </div>
+        <p class="warn" id="windows-warn" hidden>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 1.8l6.6 11.6H1.4z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6.2v3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.4" r="0.9" fill="currentColor"/></svg>
+          <span>開啟窗戶會減慢列印，建議 AMS 多色列印</span>
+        </p>
+
+        <div class="toggle-row">
+          <span class="field-label inline" id="ec-label">容錯等級</span>
+          <div class="segmented tiny" role="radiogroup" aria-labelledby="ec-label" id="ec">
+            <button type="button" role="radio" data-ec="M" aria-checked="true">M</button>
+            <button type="button" role="radio" data-ec="Q" aria-checked="false">Q</button>
+          </div>
+        </div>
+
+        <details class="guidance">
+          <summary>列印建議</summary>
+          <ul>
+            <li>白色底板＋黑色建築 AMS 多色或單色靠陰影</li>
+            <li>0.2 mm 層高、免支撐、可選 Brim</li>
+            <li>送禮前建議先用手機試掃</li>
+          </ul>
+        </details>
+      </div>
+
+      <div class="controls-footer">
+        <p class="privacy">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+          <span>密碼只喺部機處理，唔會上傳任何伺服器</span>
+        </p>
+        <button type="button" class="primary" id="download">
+          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3v9m0 0l-3.5-3.5M10 12l3.5-3.5M4 15.5h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>下載 STL</span>
+        </button>
+        <p class="status" id="status" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section class="panel preview" aria-label="3D 預覽">
+      <div class="stage" id="stage">
+        <canvas id="canvas"></canvas>
+        <div class="view-switch" role="group" aria-label="視角">
+          <button type="button" id="view-side" aria-pressed="true">側面城市</button>
+          <button type="button" id="view-top" aria-pressed="false">俯視 QR</button>
+        </div>
+        <p class="scan-hint" id="scan-hint" hidden>可用手機相機試掃俯視圖</p>
+        <div class="stage-error" id="stage-error" hidden></div>
+      </div>
+      <div class="stats num" id="stats">
+        <div class="stat"><span class="stat-label">模組</span><span class="stat-value" id="stat-modules">–</span></div>
+        <div class="stat"><span class="stat-label">預估耗材</span><span class="stat-value" id="stat-grams">–</span></div>
+        <div class="stat"><span class="stat-label">預估時間</span><span class="stat-value" id="stat-time">–</span></div>
+      </div>
+    </section>
+  </main>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

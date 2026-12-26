@@ -12,7 +12,7 @@ const state = {
   size: 100,
   tower: 24,
   base: 3,
-  quiet: 2,
+  quiet: 4,
   style: 'random',
   seed: 7,
   windows: false,
@@ -451,14 +451,22 @@ function buildModel() {
 
   const n = matrix.length;
   const total = n + 2 * state.quiet;
-  const module = state.size / total;
+  const module = (state.size - (state.frame ? 2 * frameWidth() : 0)) / total;
   const half = state.size / 2;
   const baseZ = state.base;
 
   const label = state.label.trim();
   // No bottom text but stand on: add a 7.5 mm insertion margin so the QR + quiet zone stay above the slot.
-  const labelStrip = label ? labelStripHeight() : (state.stand ? Math.max(7.5, Math.ceil(insertionLength() + 2)) : 0);
-  const yMin = -half - labelStrip;
+  // Outer frame: reserve its width OUTSIDE the QR area so the QR code keeps its full quiet zone
+  // (4 modules by default) of white on the left, right, top and bottom, inside the frame opening.
+  const fw = state.frame ? frameWidth() : 0;
+  const totalW = (n + 2 * state.quiet) * module;
+  let labelStrip = label ? labelStripHeight() : (state.stand ? Math.max(7.5, Math.ceil(insertionLength() + 2)) : 0);
+  // With the frame on, always leave room below the quiet zone for the bottom frame bar
+  // (plus the stand insertion tongue), even when there is no bottom text.
+  if (state.frame) labelStrip = Math.max(labelStrip, fw + (state.stand ? insertionLength() : 0));
+  const qrBottom = half - fw - totalW; // bottom edge of the QR quiet zone
+  const yMin = qrBottom - labelStrip;
   const yMax = half;
   const depth = yMax - yMin;
   const yMid = (yMin + yMax) / 2;
@@ -473,8 +481,8 @@ function buildModel() {
   for (let r = 0; r < n; r++) {
     for (let c = 0; c < n; c++) {
       if (!matrix[r][c]) continue;
-      const x = -half + (state.quiet + c + 0.5) * module;
-      const y = half - (state.quiet + r + 0.5) * module;
+      const x = -half + fw + (state.quiet + c + 0.5) * module;
+      const y = half - fw - (state.quiet + r + 0.5) * module;
       darkCount++;
       if (inFinder(r, c, n)) {
         // Finder modules follow the same height style as the rest of the city so the
@@ -515,7 +523,7 @@ function buildModel() {
   if (current) { current.group.removeFromParent(); disposeGroup(current.group); }
   plaqueRoot.add(group);
   const frameGeom = extraDark.length ? mergeGeometries(extraDark, false) : null;
-  current = { group, exportGeom, stats, matrix, module, n, yMin, yMax, depth, yMid, labelStrip, baseGeom, cityGeom: darkMerged, frameGeom };
+  current = { group, exportGeom, stats, matrix, module, n, yMin, yMax, depth, yMid, labelStrip, qrBottom, fw, baseGeom, cityGeom: darkMerged, frameGeom };
   updateStandPreview();
 
   $('stat-modules').textContent = n + ' × ' + n;
@@ -995,6 +1003,17 @@ $('download-3mf').addEventListener('click', () => {
     const name = 'qr-city-' + Math.round(state.size) + 'mm-multicolor.3mf';
     saveBlob(blob, name);
     $('status').textContent = '已下載 ' + name;
+    if (state.stand) {
+      const standName = 'qr-city-stand-' + Math.round(state.size) + 'mm-' + state.angle + 'deg.3mf';
+      setTimeout(() => {
+        try {
+          saveBlob(buildStand3mf().blob, standName);
+          $('status').textContent = '已分開下載 ' + name + ' 及 ' + standName + '（牌與底座分盤，免 Prime Tower）';
+        } catch (e2) {
+          $('status').textContent = '底座 3MF 匯出失敗：' + (e2 && e2.message ? e2.message : e2);
+        }
+      }, 280);
+    }
   } catch (e) {
     $('status').textContent = '3MF 匯出失敗：' + (e && e.message ? e.message : e);
   }
@@ -1020,6 +1039,7 @@ window.__qrcity = {
   get stats() { return current ? current.stats : null; },
   get view() { return viewMode; },
   get zoom() { return zoomPct; },
+  get layout() { return current ? { module: current.module, n: current.n, quiet: state.quiet, fw: current.fw, size: state.size, yMin: current.yMin, yMax: current.yMax, qrBottom: current.qrBottom, labelStrip: current.labelStrip, insertion: state.stand ? insertionLength() : 0, frame: state.frame, stand: state.stand } : null; },
   get animating() { return !!anim; },
 };
 
@@ -1122,6 +1142,24 @@ function meshXml(geom) {
     tcount: tris.length,
   };
 }
+const MF_CONTENT_TYPES = '<?xml version="1.0" encoding="UTF-8"?>\n'
+  + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+  + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+  + '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+  + '</Types>';
+const MF_RELS = '<?xml version="1.0" encoding="UTF-8"?>\n'
+  + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+  + '<Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+  + '</Relationships>';
+function pack3mf(model) {
+  return zipStore([
+    { name: '[Content_Types].xml', data: MF_CONTENT_TYPES },
+    { name: '_rels/.rels', data: MF_RELS },
+    { name: '3D/3dmodel.model', data: model },
+  ]);
+}
+// Plaque only (Base Plate + QR City + Frame & Label): white is only the base, black sits on top,
+// so the plaque prints with a single colour swap and no prime tower.
 function build3mf() {
   const parts = [];
   parts.push({ name: 'Base Plate', geom: current.baseGeom, pindex: 0 });
@@ -1138,24 +1176,6 @@ function build3mf() {
     comps.push('<component objectid="' + id + '"/>');
   });
   const assemblyId = parts.length + 2;
-  let standXml = '';
-  let standItem = '';
-  if (state.stand) {
-    const sg = buildStandGeometry();
-    sg.computeBoundingBox();
-    const sb = sg.boundingBox;
-    // Lay the stand flat beside the plaque (below its bottom edge) with a 12 mm gap.
-    let plaqueMinY = Infinity;
-    for (const p of parts) { p.geom.computeBoundingBox(); plaqueMinY = Math.min(plaqueMinY, p.geom.boundingBox.min.y); }
-    const dy = (plaqueMinY - 12) - sb.max.y;
-    const dz = -sb.min.z;
-    const m = meshXml(sg);
-    const sid = assemblyId + 1;
-    standXml = '<object id="' + sid + '" name="Desk Stand" type="model" pid="1" pindex="3"><mesh><vertices>' + m.vertices + '</vertices><triangles>' + m.triangles + '</triangles></mesh></object>';
-    standItem = '<item objectid="' + sid + '" transform="1 0 0 0 1 0 0 0 1 0 ' + fmtNum(dy) + ' ' + fmtNum(dz) + '"/>';
-    stats.push({ name: 'Desk Stand', vertices: m.vcount, triangles: m.tcount });
-    sg.dispose();
-  }
   const model = '<?xml version="1.0" encoding="UTF-8"?>\n'
     + '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
     + '<metadata name="Application">QR City</metadata>'
@@ -1165,28 +1185,30 @@ function build3mf() {
     + '<base name="White Base" displaycolor="#F4F5F7FF"/>'
     + '<base name="Black QR" displaycolor="#161B26FF"/>'
     + '<base name="Frame &amp; Text" displaycolor="#161B26FF"/>'
-    + '<base name="Desk Stand" displaycolor="#F4F5F7FF"/>'
     + '</basematerials>'
     + objects.join('')
     + '<object id="' + assemblyId + '" name="QR City" type="model"><components>' + comps.join('') + '</components></object>'
-    + standXml
     + '</resources>'
-    + '<build><item objectid="' + assemblyId + '"/>' + standItem + '</build>'
+    + '<build><item objectid="' + assemblyId + '"/></build>'
     + '</model>';
-  const contentTypes = '<?xml version="1.0" encoding="UTF-8"?>\n'
-    + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-    + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-    + '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
-    + '</Types>';
-  const rels = '<?xml version="1.0" encoding="UTF-8"?>\n'
-    + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-    + '<Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
-    + '</Relationships>';
-  return { blob: zipStore([
-    { name: '[Content_Types].xml', data: contentTypes },
-    { name: '_rels/.rels', data: rels },
-    { name: '3D/3dmodel.model', data: model },
-  ]), stats };
+  return { blob: pack3mf(model), stats };
+}
+// Desk stand as its own single-colour 3MF, printed on a separate plate (flat on the build plate).
+function buildStand3mf() {
+  const sg = buildStandGeometry();
+  const m = meshXml(sg);
+  sg.dispose();
+  const model = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    + '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+    + '<metadata name="Application">QR City</metadata>'
+    + '<metadata name="Title">QR City Desk Stand ' + Math.round(state.size) + ' mm ' + state.angle + ' deg</metadata>'
+    + '<resources>'
+    + '<basematerials id="1"><base name="Desk Stand" displaycolor="#F4F5F7FF"/></basematerials>'
+    + '<object id="2" name="Desk Stand" type="model" pid="1" pindex="0"><mesh><vertices>' + m.vertices + '</vertices><triangles>' + m.triangles + '</triangles></mesh></object>'
+    + '</resources>'
+    + '<build><item objectid="2"/></build>'
+    + '</model>';
+  return { blob: pack3mf(model), stats: { name: 'Desk Stand', vertices: m.vcount, triangles: m.tcount } };
 }
 function saveBlob(blob, name) {
   const a = document.createElement('a');

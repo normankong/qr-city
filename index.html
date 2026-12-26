@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>QR City · QR 城市生成器</title>
 <link rel="icon" href="hailicorn-logo.svg" type="image/svg+xml">
-<link rel="stylesheet" href="styles.css?v=20261225b">
+<link rel="stylesheet" href="styles.css?v=20261225c">
 <script>
   (function () {
     try {
@@ -130,8 +130,8 @@
           <input type="range" id="base" min="2" max="4" step="0.2" value="3">
         </div>
         <div class="slider-row">
-          <div class="slider-head"><label for="quiet">留白邊距</label><output class="value-pill num" id="quiet-out" for="quiet">2 格</output></div>
-          <input type="range" id="quiet" min="1" max="4" step="1" value="2">
+          <div class="slider-head"><label for="quiet">留白邊距</label><output class="value-pill num" id="quiet-out" for="quiet">4 格</output></div>
+          <input type="range" id="quiet" min="1" max="4" step="1" value="4">
         </div>
 
         <div class="slider-row">
@@ -243,6 +243,7 @@
             <span>下載 STL</span>
           </button>
         </div>
+        <p class="hint export-note" id="export-note">開啟底座時，3MF 會將牌與底座分開匯出；喺 Bambu Studio 關閉 Prime Tower，塊牌只需換色一次。</p>
         <p class="status" id="status" role="status" aria-live="polite"></p>
       </div>
     </section>
@@ -274,6 +275,6 @@
     </section>
   </main>
 </div>
-<script type="module" src="app.js?v=20261225b"></script>
+<script type="module" src="app.js?v=20261225c"></script>
 </body>
 </html>
